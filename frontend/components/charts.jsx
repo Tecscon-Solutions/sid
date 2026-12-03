@@ -417,6 +417,7 @@ function ApeOutliers({ allData, month, onMonth }) {
   const [targetText, setTargetText] = React.useState('15');
   const [view, setView] = React.useState('month'); // month | months
   const [q, setQ] = React.useState('');
+  const [span, setSpan] = React.useState(0); // across-months window: the last N months; 0 = every month
   React.useEffect(() => { if (month) setView('month'); }, [month]); // a month clicked in the APE Summary table or a month chip
 
   const rows = React.useMemo(() => (allData || []).filter(d => d.ape != null && (seg === 'all' || d.isHV)), [allData, seg]);
@@ -432,14 +433,16 @@ function ApeOutliers({ allData, month, onMonth }) {
     return out;
   }, [rows, target]);
   const res = byMonth[m] || null;
+  const win = React.useMemo(() => new Set(span ? months.slice(0, span) : months), [months, span]);
 
   const items = React.useMemo(() => {
     const it = {};
     rows.forEach(d => {
+      if (!win.has(d.period)) return;
       const x = it[d.itemCode] || (it[d.itemCode] = { code: d.itemCode, desc: d.description || d.itemCode, isHV: d.isHV, checked: 0, hits: [] });
       x.checked++;
     });
-    Object.entries(byMonth).forEach(([p, r]) => (r ? r.out : []).forEach(d => it[d.itemCode].hits.push({ p, ape: d.ape, dir: apeDirOf(d) })));
+    Object.entries(byMonth).forEach(([p, r]) => win.has(p) && (r ? r.out : []).forEach(d => it[d.itemCode].hits.push({ p, ape: d.ape, dir: apeDirOf(d) })));
     return Object.values(it).map(x => {
       x.hits.sort((a, b) => (a.p < b.p ? 1 : -1));
       x.avg = x.hits.length ? x.hits.reduce((s, h) => s + h.ape, 0) / x.hits.length : null;
@@ -448,7 +451,7 @@ function ApeOutliers({ allData, month, onMonth }) {
       x.down = x.hits.filter(h => h.dir === 'down').length;
       return x;
     });
-  }, [rows, byMonth]);
+  }, [rows, byMonth, win]);
   const itemByCode = React.useMemo(() => Object.fromEntries(items.map(x => [x.code, x])), [items]);
   const across = React.useMemo(() => {
     const s = q.trim().toLowerCase();
@@ -509,7 +512,9 @@ function ApeOutliers({ allData, month, onMonth }) {
   };
   const segName = seg === 'hv' ? 'high-value' : '';
   const nItems = n => (segName ? `${n} ${segName} items` : `${n} items`);
-  const nMonths = Object.keys(byMonth).length;
+  const nMonths = Object.keys(byMonth).filter(p => win.has(p)).length;
+  const winMonths = months.filter(p => win.has(p));
+  const winText = winMonths.length ? `${monShort(winMonths[winMonths.length - 1])} to ${monShort(winMonths[0])}` : '';
   const r0 = v => (v == null ? '' : Math.round(v));
   const signed = v => (v == null ? '—' : (v > 0 ? '+' : v < 0 ? '−' : '') + Math.abs(Math.round(v)).toLocaleString('en-US'));
   const legend = (
@@ -538,7 +543,7 @@ function ApeOutliers({ allData, month, onMonth }) {
       const head = ['Item Code', 'Item', 'High Value', 'Months as Outlier', 'Months Actual Above Forecast', 'Months Actual Below Forecast', 'Months with Actuals', 'Outlier Months (APE %, actual vs forecast)', 'Avg APE When Outlier %', 'Worst APE %'];
       const body = across.map(x => [x.code, x.desc, x.isHV ? 'Yes' : 'No', x.hits.length, x.up, x.down, x.checked, x.hits.map(h => `${h.p} (${Math.round(h.ape)}%, ${APE_DIR[h.dir].word})`).join('; '),
         x.avg == null ? '' : x.avg.toFixed(1), x.worst == null ? '' : x.worst.toFixed(1)]);
-      const note = `Target APE ${target}%, ${segName || 'all'} items. Outliers found month by month with the same rule, ${nMonths} months with actuals.`;
+      const note = `Target APE ${target}%, ${segName || 'all'} items. Outliers found month by month with the same rule, ${nMonths} months with actuals (${winText}).`;
       downloadCsv([[note], head, ...body], `repeat_outliers_${seg}_target${target}${q.trim() ? '_search' : ''}.csv`);
     }
   };
@@ -583,6 +588,10 @@ function ApeOutliers({ allData, month, onMonth }) {
             <input value={q} onChange={e => setQ(e.target.value)} placeholder="Search an item code or name…"
               style={{ width: 230, padding: '5px 10px', borderRadius: 7, border: '1px solid var(--border)', fontSize: 12, fontFamily: 'var(--font)', outline: 'none' }} />
             {q && <button onClick={() => setQ('')} style={pill(false)}>Clear</button>}
+            <span style={{ ...label, marginLeft: 10 }}>Months</span>
+            <input type="range" min={1} max={months.length} value={span || months.length} onChange={e => { const v = +e.target.value; setSpan(v >= months.length ? 0 : v); }}
+              aria-label="How many recent months to check" style={{ width: 150, accentColor: 'var(--accent)' }} />
+            <span style={{ fontSize: 11.5, fontWeight: 600, color: 'var(--text-2)', fontFamily: 'var(--mono)' }}>{span ? `last ${span}` : 'all'} · {winText}</span>
           </div>
         )}
         <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
@@ -663,7 +672,7 @@ function ApeOutliers({ allData, month, onMonth }) {
       {view === 'months' && (
         <>
           <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', marginBottom: 12 }}>
-            {stat('Months checked', nMonths, `every month with actuals`)}
+            {stat('Months checked', nMonths, span ? winText : `every month with actuals, ${winText}`)}
             {stat('Ever an outlier', ever, `of ${nItems(items.length)}, in 1+ months`)}
             {stat('Repeat outliers', repeat, 'outliers in 2 or more months', repeat ? '#DC2626' : 'var(--text)')}
             {stat('Most often', top && top.hits.length ? `${top.hits.length} months` : '—', top && top.hits.length ? `${top.desc} (${top.code})` : 'no outliers at this target')}
@@ -712,6 +721,245 @@ function ApeOutliers({ allData, month, onMonth }) {
                 ))}
                 {!across.length && <tr><td colSpan={5} style={{ padding: 30, textAlign: 'center', color: 'var(--text-3)', fontSize: 12 }}>{q ? 'No item matches the search' : `No outliers at ${target}%`}</td></tr>}
                 {across.length > 500 && <tr><td colSpan={5} style={{ padding: 10, textAlign: 'center', color: 'var(--text-3)', fontSize: 11 }}>Showing 500 of {across.length}. Search to narrow, or download the CSV for all.</td></tr>}
+              </tbody>
+            </table>
+          </div>
+        </>
+      )}
+    </div>
+  );
+}
+
+/* ===== PREDICTION VS ACTUAL BY QUARTER / HALF YEAR / YEAR =====
+   Built from the monthly forecasts that already have actuals: each item's
+   months inside a quarter, half year or year are taken together. An item's
+   period APE is the plain average of its monthly APEs there (the same way a
+   month's APE is the plain average of its items). Sonu wanted to see which
+   items were predicted well, which came in well off, and which way. */
+const PA_OFF = 50; // above this period APE an item counts as off
+function paGrade(avg, good) { return avg <= good ? 'good' : avg <= PA_OFF ? 'fair' : 'off'; }
+const PA_GRADE = {
+  good: { label: 'Good', color: '#059669', bg: '#ECFDF5', border: '#A7F3D0' },
+  fair: { label: 'Fair', color: '#B45309', bg: '#FFFBEB', border: '#FDE68A' },
+  off: { label: 'Off', color: '#B91C1C', bg: '#FEF2F2', border: '#FECACA' },
+};
+
+function PeriodAccuracy({ allData }) {
+  const [grain, setGrain] = React.useState('quarter'); // quarter | half | year
+  const [seg, setSeg] = React.useState('hv'); // hv | all
+  const [good, setGood] = React.useState(20);
+  const [sel, setSel] = React.useState(null);
+  const [show, setShow] = React.useState('all'); // all | good | fair | off | up | down
+  const [order, setOrder] = React.useState('worst'); // worst | best
+  const [q, setQ] = React.useState('');
+
+  const span = grain === 'year' ? 12 : grain === 'half' ? 6 : 3;
+  const keyOf = p => {
+    const [y, mo] = String(p).split('-').map(Number);
+    return grain === 'year' ? `${y}` : grain === 'half' ? `${y}-H${mo <= 6 ? 1 : 2}` : `${y}-Q${Math.ceil(mo / 3)}`;
+  };
+  const labelOf = k => (k.includes('-Q') ? `Q${k.slice(-1)} ${k.slice(0, 4)}` : k.includes('-H') ? `H${k.slice(-1)} ${k.slice(0, 4)}` : k);
+  const NS = ['', 'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+  const monShort = p => { const [y, mo] = String(p || '').split('-'); return (NS[parseInt(mo)] || mo) + " '" + String(y).slice(2); };
+
+  const periods = React.useMemo(() => {
+    const g = {};
+    (allData || []).forEach(d => {
+      if (d.ape == null || (seg === 'hv' && !d.isHV)) return;
+      const k = keyOf(d.period);
+      const P = g[k] || (g[k] = { key: k, months: new Set(), sum: 0, n: 0, items: {} });
+      P.months.add(d.period); P.sum += d.ape; P.n++;
+      const it = P.items[d.itemCode] || (P.items[d.itemCode] = { code: d.itemCode, desc: d.description || d.itemCode, isHV: d.isHV, apes: [], hits: [], up: 0, down: 0, miss: 0 });
+      it.apes.push(d.ape);
+      const gap = d.actualClosingBal != null && d.predictedClosingBal != null ? d.actualClosingBal - d.predictedClosingBal : null;
+      if (gap > 0) it.up++; else if (gap < 0) it.down++;
+      if (gap != null) it.miss += gap;
+      it.hits.push({ p: d.period, ape: d.ape, dir: apeDirOf(d) });
+    });
+    return Object.values(g).map(P => {
+      const items = Object.values(P.items).map(it => {
+        const avg = it.apes.reduce((s, v) => s + v, 0) / it.apes.length;
+        it.hits.sort((a, b) => (a.p < b.p ? -1 : 1));
+        return { ...it, avg, best: Math.min(...it.apes), worst: Math.max(...it.apes), lean: it.up > it.down ? 'up' : it.down > it.up ? 'down' : 'flat' };
+      });
+      const avgs = items.map(x => x.avg).sort((a, b) => a - b), h = avgs.length;
+      const median = h % 2 ? avgs[(h - 1) / 2] : (avgs[h / 2 - 1] + avgs[h / 2]) / 2;
+      return { key: P.key, months: P.months.size, avg: P.sum / P.n, median, items };
+    }).sort((a, b) => (a.key < b.key ? 1 : -1));
+  }, [allData, seg, grain]);
+
+  const cur = periods.find(P => P.key === sel) || periods[0] || null;
+  const counts = P => {
+    const c = { good: 0, fair: 0, off: 0, up: 0, down: 0 };
+    P.items.forEach(x => { c[paGrade(x.avg, good)]++; if (paGrade(x.avg, good) !== 'good' && x.lean !== 'flat') c[x.lean]++; });
+    return c;
+  };
+  const cc = cur ? counts(cur) : null;
+  const list = React.useMemo(() => {
+    if (!cur) return [];
+    const s = q.trim().toLowerCase();
+    const exact = s && cur.items.filter(x => x.code.toLowerCase() === s);
+    let a = !s ? cur.items : exact.length ? exact : cur.items.filter(x => (x.desc + ' ' + x.code).toLowerCase().includes(s));
+    if (show === 'good' || show === 'fair' || show === 'off') a = a.filter(x => paGrade(x.avg, good) === show);
+    if (show === 'up' || show === 'down') a = a.filter(x => paGrade(x.avg, good) !== 'good' && x.lean === show);
+    return a.slice().sort((x, y) => (order === 'worst' ? y.avg - x.avg : x.avg - y.avg) || (x.desc < y.desc ? -1 : 1));
+  }, [cur, q, show, order, good]);
+
+  const fmtPct = v => (v == null ? '—' : (v >= 100 ? Math.round(v).toLocaleString('en-US') : v.toFixed(1)) + '%');
+  const signed = v => (v == null ? '—' : (Math.round(v) > 0 ? '+' : Math.round(v) < 0 ? '−' : '') + Math.abs(Math.round(v)).toLocaleString('en-US'));
+  const col = v => (v > 100 ? '#DC2626' : v > PA_OFF ? '#D97706' : v > good ? '#B45309' : '#059669');
+  const pill = active => ({ padding: '4px 11px', borderRadius: 7, fontSize: 11.5, fontWeight: 600, cursor: 'pointer', fontFamily: 'var(--font)', border: '1px solid', borderColor: active ? 'var(--accent)' : 'var(--border)', background: active ? 'rgba(79,70,229,.06)' : '#fff', color: active ? 'var(--accent)' : 'var(--text-2)' });
+  const label = { fontSize: 10, fontWeight: 600, color: 'var(--text-3)', textTransform: 'uppercase', letterSpacing: '.06em' };
+  const th = a => ({ padding: '7px 10px', textAlign: a || 'left', fontSize: 10, fontWeight: 600, color: 'var(--text-2)', textTransform: 'uppercase', letterSpacing: '.05em', borderBottom: '2px solid var(--border)', background: '#FAFBFC', whiteSpace: 'nowrap', position: 'sticky', top: 0, zIndex: 1 });
+  const td = a => ({ padding: '7px 10px', textAlign: a || 'left', fontSize: 11.5, borderBottom: '1px solid #F3F4F6', whiteSpace: 'nowrap' });
+  const segName = seg === 'hv' ? 'high-value ' : '';
+  const stat = (title, value, sub, color, key) => (
+    <button onClick={key ? () => setShow(show === key ? 'all' : key) : undefined}
+      style={{ flex: '1 1 0', minWidth: 140, textAlign: 'left', cursor: key ? 'pointer' : 'default', fontFamily: 'var(--font)', background: show === key ? 'rgba(79,70,229,.06)' : '#FAFBFC', border: '1px solid', borderColor: show === key ? 'var(--accent)' : 'var(--border)', borderRadius: 10, padding: '10px 14px' }}>
+      <div style={label}>{title}</div>
+      <div style={{ fontSize: 22, fontWeight: 700, fontFamily: 'var(--mono)', color: color || 'var(--text)', marginTop: 4 }}>{value}</div>
+      <div style={{ fontSize: 11, color: 'var(--text-3)', marginTop: 2 }}>{sub}</div>
+    </button>
+  );
+  const grainName = { quarter: 'quarter', half: 'half year', year: 'year' }[grain];
+
+  const exportCsv = () => {
+    if (!cur) return;
+    const head = ['Period', 'Item Code', 'Item', 'High Value', 'Months with Actuals', 'Period APE %', 'Best Month APE %', 'Worst Month APE %', 'Result', 'Months Actual Above Forecast', 'Months Actual Below Forecast', 'Total Actual minus Pred.', 'Monthly APE %'];
+    const body = list.map(x => [labelOf(cur.key), x.code, x.desc, x.isHV ? 'Yes' : 'No', x.apes.length, x.avg.toFixed(1), x.best.toFixed(1), x.worst.toFixed(1), PA_GRADE[paGrade(x.avg, good)].label,
+      x.up, x.down, Math.round(x.miss), x.hits.map(h => `${h.p} (${h.ape.toFixed(1)}%)`).join('; ')]);
+    const note = `${labelOf(cur.key)}, ${cur.months} of ${span} months with actuals, ${segName || 'all '}items. Period APE = average of the item's monthly APEs. Good = ${good}% or less, Fair = up to ${PA_OFF}%, Off = over ${PA_OFF}%.`;
+    downloadCsv([[note], head, ...body], `accuracy_${grain}_${cur.key}_${seg}.csv`);
+  };
+
+  if (!periods.length) return <div style={{ fontSize: 12, color: 'var(--text-3)', padding: 12 }}>No month has actuals yet.</div>;
+
+  return (
+    <div>
+      <div style={{ display: 'flex', gap: 16, alignItems: 'center', flexWrap: 'wrap', marginBottom: 12 }}>
+        <div style={{ display: 'flex', gap: 6 }}>
+          {[['quarter', 'Quarterly'], ['half', 'Half yearly'], ['year', 'Yearly']].map(([k, t]) => (
+            <button key={k} onClick={() => { setGrain(k); setSel(null); }} style={pill(grain === k)}>{t}</button>
+          ))}
+        </div>
+        <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+          <span style={label}>Items</span>
+          <button onClick={() => setSeg('hv')} style={pill(seg === 'hv')}>★ High-value</button>
+          <button onClick={() => setSeg('all')} style={pill(seg === 'all')}>All</button>
+        </div>
+        <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+          <span style={label}>Good if APE within</span>
+          {[10, 20, 30].map(v => <button key={v} onClick={() => setGood(v)} style={pill(good === v)}>{v}%</button>)}
+        </div>
+        <button onClick={exportCsv} disabled={!list.length} style={{ ...pill(false), marginLeft: 'auto', color: 'var(--accent)', borderColor: 'var(--accent)' }}>Download CSV</button>
+      </div>
+
+      {/* every period side by side, newest first; click one to open its items */}
+      <div className="h-scroller" style={{ border: '1px solid var(--border)', borderRadius: 10, maxHeight: 250, overflow: 'auto', marginBottom: 12 }}>
+        <table style={{ borderCollapse: 'collapse', width: '100%' }}>
+          <thead>
+            <tr>
+              <th style={th()}>{grainName}</th>
+              <th style={th('right')}>Months with actuals</th>
+              <th style={th('right')}>Items</th>
+              <th style={th('right')}>Average APE</th>
+              <th style={th('right')}>Median item</th>
+              <th style={th()}>Good · Fair · Off</th>
+            </tr>
+          </thead>
+          <tbody>
+            {periods.map(P => {
+              const c = counts(P), n = P.items.length, on = cur && P.key === cur.key;
+              return (
+                <tr key={P.key} onClick={() => { setSel(P.key); setShow('all'); }} style={{ cursor: 'pointer', background: on ? 'rgba(79,70,229,.07)' : undefined }}>
+                  <td style={{ ...td(), fontWeight: 700, color: on ? 'var(--accent)' : 'var(--text)' }}>{labelOf(P.key)}</td>
+                  <td style={{ ...td('right'), fontFamily: 'var(--mono)', color: P.months < span ? '#B45309' : 'var(--text-2)' }}>{P.months} of {span}{P.months < span ? ' (so far)' : ''}</td>
+                  <td style={{ ...td('right'), fontFamily: 'var(--mono)' }}>{n}</td>
+                  <td style={{ ...td('right'), fontFamily: 'var(--mono)', fontWeight: 700, color: col(P.avg) }}>{fmtPct(P.avg)}</td>
+                  <td style={{ ...td('right'), fontFamily: 'var(--mono)', color: col(P.median) }}>{fmtPct(P.median)}</td>
+                  <td style={td()}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                      <div style={{ display: 'flex', width: 150, height: 8, borderRadius: 4, overflow: 'hidden', background: '#F3F4F6' }}>
+                        {['good', 'fair', 'off'].map(k => <div key={k} title={`${PA_GRADE[k].label}: ${c[k]}`} style={{ width: `${(c[k] / n) * 100}%`, background: PA_GRADE[k].color, opacity: 0.8 }} />)}
+                      </div>
+                      <span style={{ fontFamily: 'var(--mono)', fontSize: 11, color: 'var(--text-2)' }}>{c.good} · {c.fair} · {c.off}</span>
+                    </div>
+                  </td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
+
+      {cur && (
+        <>
+          <div style={{ display: 'flex', alignItems: 'baseline', gap: 10, marginBottom: 8, flexWrap: 'wrap' }}>
+            <span style={{ fontSize: 15, fontWeight: 700, color: 'var(--text)' }}>{labelOf(cur.key)}</span>
+            <span style={{ fontSize: 11.5, color: 'var(--text-3)' }}>{cur.items.length} {segName}items, {cur.months} of {span} months with actuals. Click a card to show only those items.</span>
+          </div>
+          <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', marginBottom: 12 }}>
+            {stat('Predicted well', cc.good, `period APE ${good}% or less`, PA_GRADE.good.color, 'good')}
+            {stat('Fair', cc.fair, `${good} to ${PA_OFF}%`, PA_GRADE.fair.color, 'fair')}
+            {stat('Off', cc.off, `over ${PA_OFF}%`, PA_GRADE.off.color, 'off')}
+            {stat('Actual above forecast', cc.up, 'not good, forecast mostly too low', APE_DIR.up.color, 'up')}
+            {stat('Actual below forecast', cc.down, 'not good, forecast mostly too high', APE_DIR.down.color, 'down')}
+          </div>
+          <div style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap', marginBottom: 8 }}>
+            <input value={q} onChange={e => setQ(e.target.value)} placeholder="Search an item code or name…"
+              style={{ width: 230, padding: '5px 10px', borderRadius: 7, border: '1px solid var(--border)', fontSize: 12, fontFamily: 'var(--font)', outline: 'none' }} />
+            {q && <button onClick={() => setQ('')} style={pill(false)}>Clear</button>}
+            <div style={{ display: 'flex', gap: 6 }}>
+              <button onClick={() => setOrder('worst')} style={pill(order === 'worst')}>Worst first</button>
+              <button onClick={() => setOrder('best')} style={pill(order === 'best')}>Best first</button>
+            </div>
+            {show !== 'all' && <button onClick={() => setShow('all')} style={pill(true)}>Showing: {show === 'up' ? 'actual above forecast' : show === 'down' ? 'actual below forecast' : PA_GRADE[show].label} ✕</button>}
+          </div>
+          <div className="h-scroller" style={{ border: '1px solid var(--border)', borderRadius: 10, maxHeight: 420, overflow: 'auto' }}>
+            <table style={{ borderCollapse: 'collapse', width: '100%' }}>
+              <thead>
+                <tr>
+                  <th style={th()}>Item</th>
+                  <th style={th('right')}>Period APE</th>
+                  <th style={th()}>Result</th>
+                  <th style={th('right')} title="Months the actual came in above / below the forecast">Actual vs forecast</th>
+                  <th style={th('right')} title="Sum over the period of actual minus predicted balance">Total miss</th>
+                  <th style={th()}>Each month (APE)</th>
+                </tr>
+              </thead>
+              <tbody>
+                {list.slice(0, 500).map(x => {
+                  const gr = PA_GRADE[paGrade(x.avg, good)];
+                  return (
+                    <tr key={x.code}>
+                      <td style={{ ...td(), whiteSpace: 'normal', minWidth: 180 }}>
+                        <div style={{ fontWeight: 600, color: 'var(--text)', fontSize: 12 }}>{x.isHV && <span style={{ color: 'var(--accent)' }}>★ </span>}{x.desc}</div>
+                        <div style={{ fontSize: 10, color: 'var(--text-3)', fontFamily: 'var(--mono)' }}>{x.code}</div>
+                      </td>
+                      <td style={{ ...td('right'), fontFamily: 'var(--mono)', fontWeight: 700, color: col(x.avg) }}>{fmtPct(x.avg)}</td>
+                      <td style={td()}><span style={{ border: `1px solid ${gr.border}`, background: gr.bg, color: gr.color, borderRadius: 6, padding: '1px 8px', fontSize: 11, fontWeight: 700 }}>{gr.label}</span></td>
+                      <td style={{ ...td('right'), fontFamily: 'var(--mono)', fontSize: 11, fontWeight: 600 }}>
+                        {x.up > 0 && <span style={{ color: APE_DIR.up.color }}>+{x.up} above</span>}
+                        {x.up > 0 && x.down > 0 && <span style={{ color: 'var(--text-3)' }}> · </span>}
+                        {x.down > 0 && <span style={{ color: APE_DIR.down.color }}>{'−'}{x.down} below</span>}
+                        {!x.up && !x.down && <span style={{ color: 'var(--text-3)' }}>on forecast</span>}
+                      </td>
+                      <td style={{ ...td('right'), fontFamily: 'var(--mono)', fontWeight: 700, color: Math.round(x.miss) > 0 ? APE_DIR.up.color : Math.round(x.miss) < 0 ? APE_DIR.down.color : 'var(--text-3)' }}>{signed(x.miss)}</td>
+                      <td style={{ ...td(), whiteSpace: 'normal' }}>
+                        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4 }}>
+                          {x.hits.map(h => (
+                            <span key={h.p} title={`${monShort(h.p)}: APE ${fmtPct(h.ape)}, ${APE_DIR[h.dir].label.toLowerCase()}`}
+                              style={{ border: '1px solid var(--border)', borderRadius: 5, padding: '1px 6px', fontSize: 10.5, fontWeight: 600, color: col(h.ape), background: '#fff' }}>
+                              {monShort(h.p)} · {fmtPct(h.ape)}
+                            </span>
+                          ))}
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })}
+                {!list.length && <tr><td colSpan={6} style={{ padding: 30, textAlign: 'center', color: 'var(--text-3)', fontSize: 12 }}>{q ? 'No item matches the search' : 'No items in this group'}</td></tr>}
+                {list.length > 500 && <tr><td colSpan={6} style={{ padding: 10, textAlign: 'center', color: 'var(--text-3)', fontSize: 11 }}>Showing 500 of {list.length}. Search to narrow, or download the CSV for all.</td></tr>}
               </tbody>
             </table>
           </div>

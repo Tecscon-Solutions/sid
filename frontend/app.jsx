@@ -807,6 +807,14 @@ function AccuracyTab({ periodGroups, allData, metric = 'mape' }) {
         </Card>
       </div>
 
+      {/* Prediction vs actual by quarter / half year / year, from the monthly forecasts with actuals */}
+      <div style={{ gridColumn: 'span 8' }}>
+        <Card title="Prediction vs Actual · by quarter, half year and year"
+          info={`Built from the monthly forecasts that already have actuals. For each quarter, half year or year, every item's months in it are taken together: its period APE is the plain average of its monthly APEs there. Good, Fair and Off sort the items by that number, and the above / below counts show which way the forecast missed: actual above forecast means the forecast was too low, actual below means it was too high. Click a period to see its items, and a card to show only that group.`}>
+          <PeriodAccuracy allData={allData} />
+        </Card>
+      </div>
+
       {/* Bucket editor */}
       <div style={{ gridColumn: 'span 8', background: '#fff', border: '1px solid var(--border)', borderRadius: 12, padding: '12px 16px' }}>
         <MapeBucketEditor thresholds={mapeThresholds} onChange={setMapeThresholds} />
