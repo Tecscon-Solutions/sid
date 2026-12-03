@@ -144,6 +144,8 @@ function LongRangePage({ allData }) {
   const [sortBy, setSortBy] = React.useState(null); // period label, or null = item name
   const [itemSel, setItemSel] = React.useState(null);
   const [reload, setReload] = React.useState(0);
+  const [mode, setMode] = React.useState('ahead'); // ahead = forecast periods to come | past = a past year, actual vs predicted
+  const [pastYear, setPastYear] = React.useState(null);
 
   const client = React.useMemo(() => getSupabaseClient(), []);
   const refresh = () => { lrCache.state = null; setSample(false); setState({ status: 'loading', rows: [] }); setReload(n => n + 1); };
@@ -199,11 +201,52 @@ function LongRangePage({ allData }) {
     return a;
   }, [view, hvOnly, measure, q, sortBy]);
 
+  /* ---------- past year: average predicted vs average actual closing balance ----------
+     Built from the monthly forecasts that have actuals, the same "average closing
+     balance per period" the forecast columns use. Only months with an actual count,
+     so a period that is still running (Q4 before December is in) shows its months so far. */
+  const pastYears = React.useMemo(() => [...new Set((allData || []).filter(d => d.actualClosingBal != null && d.predictedClosingBal != null).map(d => String(d.period).slice(0, 4)))].sort().reverse(), [allData]);
+  const py = pastYears.includes(pastYear) ? pastYear : pastYears[0];
+  const past = React.useMemo(() => {
+    const keyOf = p => { const mo = +String(p).slice(5, 7); return grain === 'quarterly' ? `Q${Math.ceil(mo / 3)}` : grain === 'halfyearly' ? `H${mo <= 6 ? 1 : 2}` : 'Y'; };
+    const order = grain === 'quarterly' ? ['Q1', 'Q2', 'Q3', 'Q4'] : grain === 'halfyearly' ? ['H1', 'H2'] : ['Y'];
+    const span = grain === 'quarterly' ? 3 : grain === 'halfyearly' ? 6 : 12;
+    const items = {}, months = {};
+    (allData || []).forEach(d => {
+      if (!py || String(d.period).slice(0, 4) !== py || d.actualClosingBal == null || d.predictedClosingBal == null) return;
+      const k = keyOf(d.period);
+      (months[k] || (months[k] = new Set())).add(d.period);
+      const it = items[d.itemCode] || (items[d.itemCode] = { code: d.itemCode, desc: d.description || d.itemCode, isHV: !!d.isHV, by: {} });
+      const c = it.by[k] || (it.by[k] = { p: 0, a: 0, n: 0 });
+      c.p += +d.predictedClosingBal; c.a += +d.actualClosingBal; c.n++;
+    });
+    const list = Object.values(items);
+    list.forEach(it => Object.values(it.by).forEach(c => { c.pred = c.p / c.n; c.act = c.a / c.n; }));
+    const periods = order.filter(k => months[k]);
+    const totals = periods.map(k => {
+      let p = 0, a = 0, n = 0;
+      list.forEach(it => { const c = it.by[k]; if (c) { p += c.pred; a += c.act; n++; } });
+      const ms = [...months[k]].sort();
+      return { k, pred: p, act: a, items: n, months: ms.length, from: ms[0], to: ms[ms.length - 1] };
+    });
+    return { periods, items: list, totals, span };
+  }, [allData, grain, py]);
+  const pastName = k => (k === 'Y' ? `${py}` : `${k} ${py}`);
+  const pastList = React.useMemo(() => {
+    let a = past.items;
+    if (hvOnly) a = a.filter(x => x.isHV);
+    const s = q.trim().toLowerCase();
+    if (s) a = a.filter(x => (x.desc + ' ' + x.code).toLowerCase().includes(s));
+    // a period header sorts by the size of the miss there, biggest first
+    const gap = (x, k) => { const c = x.by[k]; return c ? Math.abs(c.act ? (c.pred - c.act) / c.act : c.pred ? 1 : 0) : -1; };
+    return a.slice().sort(sortBy && past.periods.includes(sortBy) ? (x, y) => gap(y, sortBy) - gap(x, sortBy) : (x, y) => (x.desc < y.desc ? -1 : x.desc > y.desc ? 1 : 0));
+  }, [past, hvOnly, q, sortBy]);
+
   /* ---------- states before there is anything to show ---------- */
-  if (state.status === 'loading' && !sample) {
+  if (mode === 'ahead' && state.status === 'loading' && !sample) {
     return <div style={{ padding: 48, textAlign: 'center', color: 'var(--text-3)', fontSize: 13 }}>Loading quarterly, half-yearly and yearly forecasts…</div>;
   }
-  if (!sample && state.status !== 'ready') {
+  if (mode === 'ahead' && !sample && state.status !== 'ready') {
     const msg = state.status === 'notlive'
       ? 'The quarterly, half-yearly and yearly forecasts are not in the database yet. They appear here by themselves after the first ledger upload once the new forecast step is live.'
       : state.status === 'empty'
@@ -238,6 +281,119 @@ function LongRangePage({ allData }) {
   const pctDiff = (pred, act) => (act ? Math.round(((pred - act) / act) * 100) : pred ? 100 : 0);
   const g = LR_GRAINS.find(x => x.id === grain);
 
+  const gapCol = d => (Math.abs(d) <= 10 ? '#059669' : Math.abs(d) <= 50 ? '#D97706' : '#DC2626');
+  const modeBar = (
+    <div style={{ display: 'flex', gap: 6, padding: 3, borderRadius: 9, background: '#F3F4F6' }}>
+      {[['ahead', 'Forecast ahead'], ['past', 'Past: actual vs predicted']].map(([k, t]) => (
+        <button key={k} onClick={() => { setMode(k); setSortBy(null); }}
+          style={{ padding: '5px 12px', borderRadius: 7, fontSize: 12, fontWeight: 700, cursor: 'pointer', fontFamily: 'var(--font)', border: 'none', background: mode === k ? '#fff' : 'transparent', color: mode === k ? 'var(--accent)' : 'var(--text-2)', boxShadow: mode === k ? '0 1px 3px rgba(0,0,0,.08)' : 'none' }}>{t}</button>
+      ))}
+    </div>
+  );
+
+  if (mode === 'past') {
+    const exportPast = () => {
+      const head = ['Item Code', 'Item', 'High Value', ...past.periods.flatMap(k => [`${pastName(k)} avg predicted`, `${pastName(k)} avg actual`, `${pastName(k)} difference %`, `${pastName(k)} months`])];
+      const body = pastList.map(x => [x.code, x.desc, x.isHV ? 'Yes' : 'No', ...past.periods.flatMap(k => {
+        const c = x.by[k];
+        return c ? [Math.round(c.pred), Math.round(c.act), pctDiff(c.pred, c.act), c.n] : ['', '', '', ''];
+      })]);
+      downloadCsv([head, ...body], `${grain}_${py}_actual_vs_predicted.csv`);
+    };
+    return (
+      <div style={{ display: 'flex', flexDirection: 'column', height: '100%', overflow: 'hidden', padding: '14px 24px 14px' }}>
+        <div style={{ display: 'flex', gap: 14, alignItems: 'center', flexWrap: 'wrap', marginBottom: 10, flexShrink: 0 }}>
+          {modeBar}
+          <div style={{ display: 'flex', gap: 6 }}>
+            {LR_GRAINS.map(x => <button key={x.id} onClick={() => { setGrain(x.id); setSortBy(null); }} style={pill(grain === x.id)}>{x.label}</button>)}
+          </div>
+          <div style={{ display: 'flex', gap: 6 }}>
+            {pastYears.map(y => <button key={y} onClick={() => { setPastYear(y); setSortBy(null); }} style={pill(py === y)}>{y}</button>)}
+          </div>
+          <div style={{ fontSize: 12, color: 'var(--text-3)', lineHeight: 1.5 }}>Average predicted vs average actual closing balance, from the monthly forecasts that have actuals</div>
+        </div>
+
+        {!past.periods.length ? (
+          <div style={{ padding: 48, textAlign: 'center', color: 'var(--text-3)', fontSize: 13 }}>No months with actuals yet.</div>
+        ) : (
+          <>
+            <div style={{ display: 'grid', gridTemplateColumns: `repeat(${Math.max(past.totals.length, 1)}, minmax(0, 1fr))`, gap: 8, marginBottom: 12, flexShrink: 0 }}>
+              {past.totals.map(t => {
+                const d = pctDiff(t.pred, t.act), part = t.months < past.span;
+                return (
+                  <div key={t.k} style={{ background: '#fff', border: '1px solid var(--border)', borderRadius: 10, padding: '10px 14px', minWidth: 0 }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 8, justifyContent: 'space-between' }}>
+                      <span style={{ fontSize: 13, fontWeight: 700, color: 'var(--text)', whiteSpace: 'nowrap' }}>{pastName(t.k)}</span>
+                      {part ? tag(`${t.months} of ${past.span} months`, '#B45309', '#FFFBEB') : tag('Actuals in', '#047857', '#ECFDF5')}
+                    </div>
+                    <div style={{ fontSize: 10.5, color: 'var(--text-3)', marginTop: 1 }}>{lrUploadLabel(t.from)}{t.to !== t.from ? ` – ${lrUploadLabel(t.to)}` : ''}</div>
+                    <div style={{ display: 'flex', gap: 14, alignItems: 'baseline', marginTop: 6, flexWrap: 'wrap' }}>
+                      <div><div style={{ fontSize: 19, fontWeight: 700, color: 'var(--accent)', fontFamily: 'var(--mono)' }}>{fmtNum(t.pred)}</div><div style={{ fontSize: 10.5, color: 'var(--text-3)' }}>predicted</div></div>
+                      <div><div style={{ fontSize: 19, fontWeight: 700, color: 'var(--text)', fontFamily: 'var(--mono)' }}>{fmtNum(t.act)}</div><div style={{ fontSize: 10.5, color: 'var(--text-3)' }}>actual</div></div>
+                      <div style={{ marginLeft: 'auto', fontSize: 15, fontWeight: 700, fontFamily: 'var(--mono)', color: gapCol(d) }}>{d > 0 ? '+' : ''}{d}%</div>
+                    </div>
+                    <div style={{ fontSize: 10.5, color: 'var(--text-3)', marginTop: 2 }}>average units across {fmtNum(t.items)} items</div>
+                  </div>
+                );
+              })}
+            </div>
+
+            <div style={{ display: 'flex', gap: 14, alignItems: 'center', flexWrap: 'wrap', marginBottom: 12, flexShrink: 0 }}>
+              <input value={q} onChange={e => setQ(e.target.value)} placeholder="Search code or description…"
+                style={{ flex: '0 0 260px', padding: '7px 12px', borderRadius: 8, border: '1px solid var(--border)', fontSize: 12, fontFamily: 'var(--font)', outline: 'none' }} />
+              <button onClick={() => setHvOnly(v => !v)} style={pill(hvOnly)}>★ HV only</button>
+              <span style={{ fontSize: 11, color: 'var(--text-3)' }}>Click a period to sort by the biggest difference. Difference = predicted vs actual, as a % of actual.</span>
+              <div style={{ marginLeft: 'auto', display: 'flex', gap: 10, alignItems: 'center' }}>
+                <span style={{ fontSize: 11, color: 'var(--text-3)' }}>{pastList.length.toLocaleString('en-US')} item{pastList.length === 1 ? '' : 's'}</span>
+                <button onClick={exportPast} disabled={!pastList.length} style={{ ...pill(false), color: 'var(--accent)', borderColor: 'var(--accent)' }}>Download CSV</button>
+              </div>
+            </div>
+
+            <div className="h-scroller" style={{ flex: 1, minHeight: 0, overflow: 'auto', background: '#fff', border: '1px solid var(--border)', borderRadius: 12 }}>
+              <table style={{ borderCollapse: 'collapse', width: '100%' }}>
+                <thead>
+                  <tr>
+                    <th style={{ ...th(), cursor: 'pointer' }} onClick={() => setSortBy(null)}>Item{!sortBy && ' ↓'}</th>
+                    {past.periods.map(k => (
+                      <th key={k} style={{ ...th('right'), cursor: 'pointer' }} onClick={() => setSortBy(k)} title="Click to sort by the biggest difference">
+                        {pastName(k)}{sortBy === k && ' ↓'}
+                      </th>
+                    ))}
+                  </tr>
+                </thead>
+                <tbody>
+                  {pastList.slice(0, 1000).map(x => (
+                    <tr key={x.code}>
+                      <td style={{ ...td(), whiteSpace: 'normal' }}>
+                        <div style={{ fontWeight: 600, color: 'var(--text)', fontSize: 12 }}>{x.isHV && <span style={{ color: 'var(--accent)' }}>★ </span>}{x.desc}</div>
+                        <div style={{ fontSize: 10, color: 'var(--text-3)', fontFamily: 'var(--mono)' }}>{x.code}</div>
+                      </td>
+                      {past.periods.map(k => {
+                        const c = x.by[k], d = c ? pctDiff(c.pred, c.act) : null;
+                        return (
+                          <td key={k} style={{ ...td('right'), fontFamily: 'var(--mono)' }}>
+                            {c ? (
+                              <>
+                                <div style={{ fontWeight: 700, color: 'var(--text)' }}>{fmtNum(c.pred)} <span style={{ fontSize: 10, fontWeight: 400, color: 'var(--text-3)' }}>pred</span></div>
+                                <div style={{ fontSize: 10.5, color: 'var(--text-2)' }}>{fmtNum(c.act)} <span style={{ color: 'var(--text-3)' }}>actual</span> <span style={{ fontWeight: 700, color: gapCol(d) }}>{d > 0 ? '+' : ''}{d}%</span></div>
+                              </>
+                            ) : <span style={{ color: 'var(--text-3)' }}>—</span>}
+                          </td>
+                        );
+                      })}
+                    </tr>
+                  ))}
+                  {pastList.length === 0 && <tr><td colSpan={past.periods.length + 1} style={{ padding: 40, textAlign: 'center', color: 'var(--text-3)' }}>No items match the filters</td></tr>}
+                  {pastList.length > 1000 && <tr><td colSpan={past.periods.length + 1} style={{ padding: 12, textAlign: 'center', color: 'var(--text-3)', fontSize: 11 }}>Showing 1,000 of {pastList.length.toLocaleString('en-US')}. Search to narrow, or download the CSV for all.</td></tr>}
+                </tbody>
+              </table>
+            </div>
+          </>
+        )}
+      </div>
+    );
+  }
+
   const exportCsv = () => {
     const cost = measure === 'cost', key = cost ? 'pred_cost_avg' : 'pred_closing_balance';
     const head = ['Item Code', 'Item', 'High Value', ...view.periods.flatMap(p => {
@@ -261,6 +417,7 @@ function LongRangePage({ allData }) {
       )}
 
       <div style={{ display: 'flex', gap: 14, alignItems: 'center', flexWrap: 'wrap', marginBottom: 10, flexShrink: 0 }}>
+        {modeBar}
         <div style={{ display: 'flex', gap: 6 }}>
           {LR_GRAINS.map(x => (
             <button key={x.id} onClick={() => { setGrain(x.id); setSortBy(null); }} disabled={!grainsPresent.some(p => p.id === x.id)} style={{ ...pill(grain === x.id), opacity: grainsPresent.some(p => p.id === x.id) ? 1 : 0.4 }}>{x.label}</button>
