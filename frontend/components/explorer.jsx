@@ -261,6 +261,21 @@ function ItemExplorerPage({ allData, period, mode = 'predicted' }) {
     { id: 'mixed', label: 'Mixed', color: 'var(--text-3)' },
   ];
 
+  // Every item in the list (all pages, current sort), with the columns the table shows.
+  const exportCsv = () => {
+    const r0 = v => (v == null ? '' : Math.round(v));
+    const p1 = v => (v == null ? '' : v.toFixed(1));
+    const balLabel = mode === 'actual' ? 'Latest Actual Balance' : 'Latest Predicted Balance';
+    const head = ['Item Code', 'Item', 'High Value', 'ABC Class', 'Behaviour', 'Latest Action', 'Same Action Streak', balLabel,
+      'Latest Actual Balance (with actuals)', 'MAPE %', 'Latest Error %', 'Direction Match %', 'Movement', 'Volatility %', 'Periods in Scope'];
+    const body = sorted.map(r => [r.itemCode, r.description, r.isHV ? 'Yes' : 'No', abcByCode[r.itemCode] || '',
+      (cohorts.find(c => c.id === r.cohort) || {}).label || '', r.latestAction || '', r.streak || '', r0(r.latestBal),
+      r0(r.latestActualBal), p1(r.avgMape), p1(r.latestErrorPct), r.dirCorrectRate == null ? '' : Math.round(r.dirCorrectRate * 100),
+      r0(r.totalQty), Math.round((r.volatility || 0) * 100), r.scopedCount]);
+    const tag = scope === 'single' ? singlePeriod : scope === 'all' ? 'all_periods' : scope;
+    downloadCsv([head, ...body], `items_${tag}${hvFilter !== 'All' ? '_' + hvFilter.toLowerCase() : ''}${cohort !== 'all' ? '_' + cohort : ''}.csv`);
+  };
+
   const thStyle = (col, align) => ({
     padding: '8px 10px', textAlign: align || 'left', fontSize: 10, fontWeight: 600,
     color: sortCol === col ? 'var(--accent)' : 'var(--text-2)',
@@ -320,9 +335,15 @@ function ItemExplorerPage({ allData, period, mode = 'predicted' }) {
             color: hvFilter === o ? 'var(--accent)' : 'var(--text-2)',
           }}>{o === 'HV' ? 'High Value' : o}</button>
         ))}</FilterGroup>
-        {(cohort !== 'all' || hvFilter !== 'All' || search) && (
-          <button onClick={() => { setCohort('all'); setHvFilter('All'); setSearch(''); setExactItem(null); }} style={{ padding: '3px 10px', borderRadius: 6, fontSize: 11, fontWeight: 600, cursor: 'pointer', fontFamily: 'var(--font)', border: '1px solid var(--border)', background: '#fff', color: 'var(--text-2)', marginLeft: 'auto' }}>Clear filters</button>
-        )}
+        <div style={{ marginLeft: 'auto', display: 'flex', gap: 8, alignItems: 'center' }}>
+          {(cohort !== 'all' || hvFilter !== 'All' || search) && (
+            <button onClick={() => { setCohort('all'); setHvFilter('All'); setSearch(''); setExactItem(null); }} style={{ padding: '3px 10px', borderRadius: 6, fontSize: 11, fontWeight: 600, cursor: 'pointer', fontFamily: 'var(--font)', border: '1px solid var(--border)', background: '#fff', color: 'var(--text-2)' }}>Clear filters</button>
+          )}
+          <button onClick={exportCsv} disabled={!sorted.length} title="Every item in the list (all pages), with the filters and scope on screen"
+            style={{ padding: '4px 12px', borderRadius: 6, fontSize: 11, fontWeight: 600, cursor: sorted.length ? 'pointer' : 'default', fontFamily: 'var(--font)', border: '1px solid var(--accent)', background: '#fff', color: 'var(--accent)' }}>
+            Download CSV
+          </button>
+        </div>
       </div>
 
       {/* Comment for the active Type filter — what the list is showing. */}
