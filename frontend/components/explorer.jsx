@@ -266,12 +266,12 @@ function ItemExplorerPage({ allData, period, mode = 'predicted' }) {
     const r0 = v => (v == null ? '' : Math.round(v));
     const p1 = v => (v == null ? '' : v.toFixed(1));
     const balLabel = mode === 'actual' ? 'Latest Actual Balance' : 'Latest Predicted Balance';
-    const head = ['Item Code', 'Item', 'High Value', 'ABC Class', 'Behaviour', 'Latest Action', 'Same Action Streak', balLabel,
+    const head = ['Item Code', 'Item', 'High Value', 'Category', 'Price', 'ABC Class', 'Behaviour', 'Latest Action', 'Same Action Streak', balLabel,
       'Latest Actual Balance (with actuals)', 'MAPE %', 'Latest Error %', 'Direction Match %', 'Movement', 'Volatility %', 'Periods in Scope'];
-    const body = sorted.map(r => [r.itemCode, r.description, r.isHV ? 'Yes' : 'No', abcByCode[r.itemCode] || '',
+    const body = sorted.map(r => { const l = r.all[r.all.length - 1] || {}; return [r.itemCode, r.description, r.isHV ? 'Yes' : 'No', l.category || '', l.price != null ? l.price : '', abcByCode[r.itemCode] || '',
       (cohorts.find(c => c.id === r.cohort) || {}).label || '', r.latestAction || '', r.streak || '', r0(r.latestBal),
       r0(r.latestActualBal), p1(r.avgMape), p1(r.latestErrorPct), r.dirCorrectRate == null ? '' : Math.round(r.dirCorrectRate * 100),
-      r0(r.totalQty), Math.round((r.volatility || 0) * 100), r.scopedCount]);
+      r0(r.totalQty), Math.round((r.volatility || 0) * 100), r.scopedCount]; });
     const tag = scope === 'single' ? singlePeriod : scope === 'all' ? 'all_periods' : scope;
     downloadCsv([head, ...body], `items_${tag}${hvFilter !== 'All' ? '_' + hvFilter.toLowerCase() : ''}${cohort !== 'all' ? '_' + cohort : ''}.csv`);
   };

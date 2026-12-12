@@ -133,7 +133,7 @@ async function lrLoad(client) {
   return { status: rows.length ? 'ready' : 'empty', rows };
 }
 
-function LongRangePage({ allData }) {
+function LongRangePage({ allData, catOf, cat }) {
   const fmtNum = v => (v == null ? '—' : (Math.round(v) || 0).toLocaleString('en-US'));
   const [state, setState] = React.useState(() => lrCache.state || { status: 'loading', rows: [] }); // loading | ready | notlive | empty | error
   const [sample, setSample] = React.useState(false);
@@ -162,7 +162,11 @@ function LongRangePage({ allData }) {
     return () => { cancelled = true; };
   }, [client, reload]);
 
-  const rows = React.useMemo(() => (sample ? lrSampleRows(allData) : state.rows), [sample, state.rows, allData]);
+  // the header's category picker: keep only that category's items (catOf: ITEM_CODE -> { category })
+  const rows = React.useMemo(() => {
+    const r = sample ? lrSampleRows(allData) : state.rows;
+    return catOf && cat ? r.filter(x => (catOf[String(x.item_code || '').toUpperCase()] || {}).category === cat) : r;
+  }, [sample, state.rows, allData, catOf, cat]);
   const grainsPresent = React.useMemo(() => LR_GRAINS.filter(g => rows.some(r => r.grain === g.id)), [rows]);
   React.useEffect(() => {
     if (grainsPresent.length && !grainsPresent.some(g => g.id === grain)) setGrain(grainsPresent[0].id);

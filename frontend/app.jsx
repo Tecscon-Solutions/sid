@@ -115,7 +115,34 @@ function App() {
     return () => window.removeEventListener('dataready', init);
   }, [hydrated]);
 
-  const data = sb.records;
+  // Price list (item_prices, from the ML engineer, Dec 2026): one price per item and
+  // its category, Cuplock or Aluminium/Formwork. Merged onto every record by item
+  // code; the category picker in the header then filters every page.
+  const [prices, setPrices] = useState(null); // { ITEM_CODE: { price, category } }
+  useEffect(() => {
+    const client = getSupabaseClient();
+    if (!client) return;
+    client.from('item_prices').select('item_code,price,category').limit(5000).then(({ data: rows, error }) => {
+      if (error || !rows) return;
+      const m = {};
+      rows.forEach(r => { m[String(r.item_code || '').toUpperCase()] = { price: r.price == null ? null : +r.price, category: r.category || null }; });
+      setPrices(m);
+    });
+  }, []);
+  const [cat, setCat] = useState(() => { try { return sessionStorage.getItem('fi_cat') || 'all'; } catch (e) { return 'all'; } });
+  useEffect(() => { try { sessionStorage.setItem('fi_cat', cat); } catch (e) { /* noop */ } }, [cat]);
+  const categories = useMemo(() => {
+    if (!prices) return [];
+    const c = {};
+    Object.values(prices).forEach(p => { if (p.category) c[p.category] = (c[p.category] || 0) + 1; });
+    return Object.entries(c).sort((a, b) => (a[0] < b[0] ? -1 : 1));
+  }, [prices]);
+  const merged = useMemo(() => {
+    if (!sb.records || !prices) return sb.records;
+    return sb.records.map(d => { const p = prices[String(d.itemCode || '').toUpperCase()]; return p ? { ...d, price: p.price, category: p.category } : d; });
+  }, [sb.records, prices]);
+  const catOn = cat !== 'all' && categories.some(([c]) => c === cat);
+  const data = useMemo(() => (merged && catOn ? merged.filter(d => d.category === cat) : merged), [merged, cat, catOn]);
 
   const allPeriods = useMemo(() => data ? [...new Set(data.map(d => d.period))].sort() : [], [data]);
 
@@ -201,6 +228,26 @@ function App() {
               <span style={{ fontSize: 10, color: 'var(--text-2)', background: '#EEF0F4', padding: '2px 7px', borderRadius: 5, fontWeight: 600, whiteSpace: 'nowrap' }}>Future mode</span>
             )}
           </div>
+          {categories.length > 0 && page !== 'upload' && (
+            <div style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
+              <span style={{ fontSize: 10, fontWeight: 600, color: 'var(--text-2)', textTransform: 'uppercase', letterSpacing: '.06em' }}>Category</span>
+              <div style={{ display: 'inline-flex', background: '#fff', border: '1px solid var(--border)', borderRadius: 9, padding: 3, gap: 3 }}>
+                {[['all', 'All', null], ...categories.map(([c, n]) => [c, c, n])].map(([k, lbl, n]) => {
+                  const on = (catOn ? cat : 'all') === k;
+                  return (
+                    <button key={k} onClick={() => setCat(k)} title={n != null ? `${n} items` : 'Every item'} style={{
+                      padding: '5px 12px', borderRadius: 7, border: 'none', cursor: 'pointer', whiteSpace: 'nowrap',
+                      fontSize: 12, fontWeight: 700, fontFamily: 'var(--font)',
+                      background: on ? 'var(--accent)' : 'transparent',
+                      color: on ? '#fff' : 'var(--text-2)',
+                      boxShadow: on ? '0 2px 6px rgba(79,70,229,.33)' : 'none',
+                      transition: 'background .12s, color .12s',
+                    }}>{lbl}{n != null && <span style={{ marginLeft: 5, fontSize: 10, opacity: 0.75, fontFamily: 'var(--mono)' }}>{n}</span>}</button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
           {page === 'predictions' && allPeriods.length > 0 && (
             <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
               {/* Predicted / Actual toggle — sits just left of the month picker.
@@ -283,7 +330,7 @@ function App() {
           {page === 'cashflow' && <CashFlowPage allData={data || []} />}
           {page === 'iteminsight' && <ItemInsightPage allData={data} />}
           {page === 'forecasts' && <div style={{ flex: 1, overflow: 'hidden', display: 'flex', flexDirection: 'column', padding: '14px 20px 0' }}><ItemForecastsGrid allData={data || []} /></div>}
-          {page === 'longrange' && <LongRangePage allData={data || []} />}
+          {page === 'longrange' && <LongRangePage allData={data || []} catOf={catOn ? prices : null} cat={catOn ? cat : null} />}
           {page === 'upload' && <div style={{ padding: 24, overflow: 'auto' }}><UploadDataPage onOpenDataSource={() => setDsOpen(true)} /></div>}
         </main>
       </div>
@@ -1005,7 +1052,7 @@ function ItemsTableTab({ data, allPeriods, standalone }) {
       ...(hasActuals ? ['Actual Action'] : []),
       'Prev Bal', 'Pred. Bal',
       ...(hasActuals ? ['Actual Bal', 'Actual Delta'] : []),
-      'Pred. Change', ...(hasActuals ? ['APE %'] : []), 'MAPE %', 'High Value'];
+      'Pred. Change', ...(hasActuals ? ['APE %'] : []), 'MAPE %', 'High Value', 'Category', 'Price'];
     const body = sorted.map(d => {
       const ape = d.ape != null ? d.ape
         : (d.error != null && d.actualClosingBal ? Math.abs(d.error / d.actualClosingBal) * 100 : null);
@@ -1015,7 +1062,7 @@ function ItemsTableTab({ data, allPeriods, standalone }) {
         ...(hasActuals ? [r0(d.actualClosingBal), r0(d.error)] : []),
         r0(d.difference), ...(hasActuals ? [ape != null ? ape.toFixed(1) : ''] : []),
         d.itemMape != null ? d.itemMape.toFixed(1) : '',
-        d.isHV ? 'Yes' : 'No'];
+        d.isHV ? 'Yes' : 'No', d.category || '', d.price != null ? d.price : ''];
     });
     const stamp = (standalone && periodFilter !== 'All') ? periodFilter : 'all_periods';
     downloadCsv([head, ...body], `line_items_${stamp}.csv`);
