@@ -139,14 +139,18 @@ function App() {
   }, [prices]);
   const merged = useMemo(() => {
     if (!sb.records || !prices) return sb.records;
-    // Sonu, 14 Dec: the prices are rental rates, Cuplock only. One rate per item, so
-    // low = avg = high = price and the cost = predicted balance x price (the same
-    // balance x rate the old columns used). Items with no price carry no cost.
+    // Sonu, 14-15 Dec: the prices are rental rates per WEEK, Cuplock only. One rate
+    // per item: `price` keeps the weekly rate, low = avg = high = the month's rate
+    // (weekly rate x days in the month / 7), so cost = balance x monthly rate, the
+    // same balance x rate the old columns used. Items with no price carry no cost.
     return sb.records.map(d => {
       const p = prices[String(d.itemCode || '').toUpperCase()];
       if (!p) return d;
-      const r = p.price, v = r != null && d.predictedClosingBal != null ? d.predictedClosingBal * r : null;
-      return { ...d, price: r, category: p.category, lowCost: r, avgCost: r, highCost: r, predValueLow: v, predValueAvg: v, predValueHigh: v };
+      const [y, mo] = String(d.period || '').split('-').map(Number);
+      const weeks = y && mo ? new Date(y, mo, 0).getDate() / 7 : 30 / 7;
+      const r = p.price, m = r != null ? r * weeks : null;
+      const v = m != null && d.predictedClosingBal != null ? d.predictedClosingBal * m : null;
+      return { ...d, price: r, category: p.category, lowCost: m, avgCost: m, highCost: m, predValueLow: v, predValueAvg: v, predValueHigh: v };
     });
   }, [sb.records, prices]);
   const catOn = cat !== 'all' && categories.some(([c]) => c === cat);

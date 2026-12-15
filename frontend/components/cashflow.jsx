@@ -66,8 +66,8 @@ function CashFlowPage({ allData }) {
   // NB: named exportCsv, not downloadCsv — the shared helper on window is
   // called downloadCsv and a same-named local would shadow (and recurse into) it.
   const exportCsv = () => {
-    const head = ['Item Code', 'Item', 'Category', 'Predicted On-site Qty', 'Rental Rate (AED)', 'Cash Flow (AED)'];
-    const body = ranked.map(d => [d.itemCode, d.description, d.category || '', Math.round(d.predictedClosingBal || 0), d.avgCost, Math.round(d.predValueAvg || 0)]);
+    const head = ['Item Code', 'Item', 'Category', 'Predicted On-site Qty', 'Rental Rate per Week (AED)', 'Cash Flow for the Month (AED)'];
+    const body = ranked.map(d => [d.itemCode, d.description, d.category || '', Math.round(d.predictedClosingBal || 0), d.price, Math.round(d.predValueAvg || 0)]);
     const rows = [head, ...body, [], ['TOTAL', '', '', Math.round(totals.qty), '', Math.round(totals.avg)]];
     downloadCsv(rows, `cash_flow_${month}.csv`);
   };
@@ -109,14 +109,14 @@ function CashFlowPage({ allData }) {
 
       {infoOpen && (
         <div style={{ background: 'var(--accent-surface)', border: '1px solid var(--accent-border)', borderRadius: 10, padding: '11px 14px', marginBottom: 16, fontSize: 11.5, color: 'var(--text-2)', lineHeight: 1.55 }}>
-          <b>Demand</b> = predicted units on-site. <b>Rental rate</b> = the rate per unit from the price list. <b>Cash flow</b> = demand × rate, the value of next month’s on-site fleet at the rental rates. Only items with a rental rate (Cuplock) carry a cost, so this view covers those {items.length} items.
+          <b>Demand</b> = predicted units on-site. <b>Rental rate</b> = the rate per unit per week from the price list. <b>Cash flow</b> = demand × weekly rate × days in the month ÷ 7, the rental value of next month’s on-site fleet. Only items with a rental rate (Cuplock) carry a cost, so this view covers those {items.length} items.
         </div>
       )}
 
       {/* Big numbers — cash flow needed at min / avg / max */}
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 12, marginBottom: 12 }}>
         {[
-          { k: 'avg', label: 'Cash flow', sub: 'predicted units × rental rate', v: totals.avg, accent: 'var(--accent)', bg: 'var(--accent-surface)', bd: 'var(--accent-border)', big: true },
+          { k: 'avg', label: 'Cash flow', sub: 'for the month, at the weekly rental rates', v: totals.avg, accent: 'var(--accent)', bg: 'var(--accent-surface)', bd: 'var(--accent-border)', big: true },
           { k: 'qty', label: 'Predicted on-site', sub: `units across ${items.length} items with a rental rate`, v: totals.qty, accent: 'var(--text-2)', bg: '#fff', bd: 'var(--border)', units: true },
         ].map(c => (
           <div key={c.k} style={{ ...card, background: c.bg, borderColor: c.bd, padding: '16px 18px' }}>
@@ -149,7 +149,7 @@ function CashFlowPage({ allData }) {
               <tr>
                 <th style={{ ...th, textAlign: 'left', width: '26%' }}>Item</th>
                 <th style={{ ...th, textAlign: 'right' }}>Predicted<br />on-site</th>
-                <th style={{ ...th, textAlign: 'right' }}>Rental rate{cur()}</th>
+                <th style={{ ...th, textAlign: 'right' }}>Rate / week{cur()}</th>
                 <th style={{ ...th, textAlign: 'right' }}>Cash flow{cur()}</th>
               </tr>
             </thead>
@@ -164,7 +164,7 @@ function CashFlowPage({ allData }) {
                     <div style={{ fontSize: 10, color: 'var(--text-3)', fontFamily: 'var(--mono)', marginTop: 1 }}>{d.itemCode}</div>
                   </td>
                   <td style={td('right', { fontWeight: 700 })}>{num0(d.predictedClosingBal)}</td>
-                  <td style={td('right', { color: 'var(--text-2)' })}>{d.avgCost != null ? d.avgCost : '—'}</td>
+                  <td style={td('right', { color: 'var(--text-2)' })}>{d.price != null ? d.price : '—'}</td>
                   <td style={td('right', { fontWeight: 700 })}>{num0(d.predValueAvg)}</td>
                 </tr>
               ))}

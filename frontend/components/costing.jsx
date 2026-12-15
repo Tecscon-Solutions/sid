@@ -4,8 +4,9 @@
 
    Since 14 Dec 2026 the rate is the one rental rate per item from the price
    list (item_prices, Cuplock items), applied in app.jsx:
-     Pred Cost   = predicted closing balance × rental rate
-     Actual Cost = actual closing balance × rental rate
+     The rate is per week (Sonu, 15 Dec), so a month costs rate × days / 7:
+     Pred Cost   = predicted closing balance × weekly rate × days in month / 7
+     Actual Cost = actual closing balance × the same
      Cost Δ      = Actual Cost − Pred Cost Avg  (actual minus predicted, the
                    same convention as the Error column on Line Items)
    Future months have no actuals yet, so Actual Cost / Cost Δ show "—". */
@@ -92,7 +93,7 @@ function CostingPage({ allData }) {
     { col: 'description',         label: 'Item',          width: '27%', align: 'left',  sortable: true },
     { col: 'predictedClosingBal', label: 'Pred. Bal',     width: '10%', align: 'right', sortable: true },
     { col: 'actualClosingBal',    label: 'Actual Bal',    width: '10%', align: 'right', sortable: true },
-    { col: 'price',               label: 'Rental Rate',   width: '9%',  align: 'right', sortable: true, cur: true },
+    { col: 'price',               label: 'Rate / Week',   width: '9%',  align: 'right', sortable: true, cur: true },
     { col: 'predValueAvg',        label: 'Pred Cost',     width: '11%', align: 'right', sortable: true, cur: true },
     { col: 'actualCost',          label: 'Actual Cost',   width: '11%', align: 'right', sortable: true, cur: true },
     { col: 'costDiff',            label: 'Cost Δ',        width: '11%', align: 'right', sortable: true, cur: true },
@@ -168,7 +169,7 @@ function CostingPage({ allData }) {
       </div>
       {infoOpen && (
         <div style={{ background: 'var(--accent-surface)', border: '1px solid var(--accent-border)', borderRadius: 9, padding: '10px 12px', marginTop: -4, fontSize: 11.5, color: 'var(--text-2)', lineHeight: 1.55 }}>
-          <b>Rental Rate</b> comes from the price list (rental, Cuplock items). <b>Pred Cost</b> = predicted balance × rate, <b>Actual Cost</b> = actual balance × rate, <b>Cost Δ</b> = Actual Cost − Pred Cost. Only items with a rental rate carry a cost, so <b>With rental rate</b> is on by default; untick it to list the rest (their cost cells stay blank). Future months have no actuals yet, so those columns show “—”.
+          <b>Rate / Week</b> is the rental rate per unit per week from the price list (Cuplock items). A month costs the weekly rate × days in the month ÷ 7. <b>Pred Cost</b> = predicted balance × that, <b>Actual Cost</b> = actual balance × that, <b>Cost Δ</b> = Actual Cost − Pred Cost. Only items with a rental rate carry a cost, so <b>With rental rate</b> is on by default; untick it to list the rest (their cost cells stay blank). Future months have no actuals yet, so those columns show “—”.
         </div>
       )}
 

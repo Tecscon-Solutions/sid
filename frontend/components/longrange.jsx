@@ -166,10 +166,16 @@ function LongRangePage({ allData, catOf, cat, priceOf }) {
   const rows = React.useMemo(() => {
     let r = sample ? lrSampleRows(allData) : state.rows;
     if (catOf && cat) r = r.filter(x => (catOf[String(x.item_code || '').toUpperCase()] || {}).category === cat);
-    // cost from the price list's rental rate (average balance x rate, the pipeline's own convention)
+    // rental cost for the whole period: average balance x weekly rate x weeks in the period
+    // (the price list's rates are per week, Sonu 15 Dec)
+    const weeksIn = ym => {
+      const m = String(ym || '').match(/^(\d{4})-(\d{2})_to_(\d{4})-(\d{2})$/);
+      if (!m) return null;
+      return Math.round((new Date(+m[3], +m[4], 1) - new Date(+m[1], +m[2] - 1, 1)) / 86400000) / 7; // whole days, safe across clock changes
+    };
     if (priceOf) r = r.map(x => {
-      const p = priceOf[String(x.item_code || '').toUpperCase()], rate = p ? p.price : null;
-      const v = rate != null && x.pred_closing_balance != null ? +x.pred_closing_balance * rate : null;
+      const p = priceOf[String(x.item_code || '').toUpperCase()], rate = p ? p.price : null, wk = weeksIn(x.year_month);
+      const v = rate != null && wk != null && x.pred_closing_balance != null ? +x.pred_closing_balance * rate * wk : null;
       return { ...x, pred_cost_min: v, pred_cost_avg: v, pred_cost_max: v };
     });
     return r;
@@ -474,7 +480,7 @@ function LongRangePage({ allData, catOf, cat, priceOf }) {
         <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
           <span style={{ fontSize: 10, fontWeight: 600, color: 'var(--text-3)', textTransform: 'uppercase', letterSpacing: '.06em' }}>Show</span>
           <button onClick={() => setMeasure('units')} style={pill(measure === 'units')}>Units</button>
-          <button onClick={() => setMeasure('cost')} style={pill(measure === 'cost')} title={`Predicted average balance x rental rate from the price list, in ${CURRENCY}. Items with no rate are left out.`}>Rental cost ({CURRENCY})</button>
+          <button onClick={() => setMeasure('cost')} style={pill(measure === 'cost')} title={`Rental cost for the whole period: predicted average balance x weekly rental rate x weeks in the period, in ${CURRENCY}. Items with no rate are left out.`}>Rental cost ({CURRENCY})</button>
         </div>
         <button onClick={() => setHvOnly(v => !v)} style={pill(hvOnly)}>★ HV only</button>
         <div style={{ marginLeft: 'auto', display: 'flex', gap: 10, alignItems: 'center' }}>
