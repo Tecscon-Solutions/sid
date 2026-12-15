@@ -139,7 +139,15 @@ function App() {
   }, [prices]);
   const merged = useMemo(() => {
     if (!sb.records || !prices) return sb.records;
-    return sb.records.map(d => { const p = prices[String(d.itemCode || '').toUpperCase()]; return p ? { ...d, price: p.price, category: p.category } : d; });
+    // Sonu, 14 Dec: the prices are rental rates, Cuplock only. One rate per item, so
+    // low = avg = high = price and the cost = predicted balance x price (the same
+    // balance x rate the old columns used). Items with no price carry no cost.
+    return sb.records.map(d => {
+      const p = prices[String(d.itemCode || '').toUpperCase()];
+      if (!p) return d;
+      const r = p.price, v = r != null && d.predictedClosingBal != null ? d.predictedClosingBal * r : null;
+      return { ...d, price: r, category: p.category, lowCost: r, avgCost: r, highCost: r, predValueLow: v, predValueAvg: v, predValueHigh: v };
+    });
   }, [sb.records, prices]);
   const catOn = cat !== 'all' && categories.some(([c]) => c === cat);
   const data = useMemo(() => (merged && catOn ? merged.filter(d => d.category === cat) : merged), [merged, cat, catOn]);
@@ -330,7 +338,7 @@ function App() {
           {page === 'cashflow' && <CashFlowPage allData={data || []} />}
           {page === 'iteminsight' && <ItemInsightPage allData={data} />}
           {page === 'forecasts' && <div style={{ flex: 1, overflow: 'hidden', display: 'flex', flexDirection: 'column', padding: '14px 20px 0' }}><ItemForecastsGrid allData={data || []} /></div>}
-          {page === 'longrange' && <LongRangePage allData={data || []} catOf={catOn ? prices : null} cat={catOn ? cat : null} />}
+          {page === 'longrange' && <LongRangePage allData={data || []} catOf={catOn ? prices : null} cat={catOn ? cat : null} priceOf={prices} />}
           {page === 'upload' && <div style={{ padding: 24, overflow: 'auto' }}><UploadDataPage onOpenDataSource={() => setDsOpen(true)} /></div>}
         </main>
       </div>
@@ -391,7 +399,7 @@ function PredictionsPage({ data, allData, stats, periodGroups, period, mode = 'p
           <KPI color={isActual ? '#F59E0B' : 'var(--accent)'} label={'Net Closing Bal' + modeTag} value={fmtK(viewStats.curTotal)} sub={`${pctChange >= 0 ? '+' : ''}${pctChange}% vs prev`} subColor={pctChange >= 0 ? '#059669' : '#DC2626'} />
           <KPI color="#059669" label={'Deliver Volume' + modeTag} value={fmtK(viewStats.deliverQty)} sub={`${viewStats.deliver} items`} subColor="#059669" />
           <KPI color="#DC2626" label={'Return Volume' + modeTag} value={fmtK(viewStats.returnQty)} sub={`${viewStats.return} items`} subColor="#DC2626" />
-          <KPI color="#7C3AED" label="Forecast Value" value={viewStats.hvValueN ? <span style={{ whiteSpace: 'nowrap' }}><DirhamSign />{fmtShort(viewStats.hvValue)}</span> : '—'} sub={viewStats.hvValueN ? `${fmtShort(viewStats.hvValueLow)}–${fmtShort(viewStats.hvValueHigh)} · ${viewStats.hvValueN} HV` : 'HV items only'} />
+          <KPI color="#7C3AED" label="Forecast Rental Value" value={viewStats.hvValueN ? <span style={{ whiteSpace: 'nowrap' }}><DirhamSign />{fmtShort(viewStats.hvValue)}</span> : '—'} sub={viewStats.hvValueN ? `${viewStats.hvValueN} items with a rental rate` : 'no rental rates'} />
         </div>
       </div>
 

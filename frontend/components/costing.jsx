@@ -2,9 +2,10 @@
    (Sonu, Jul 2026). Shows ONLY the costing view: Period, Item, Pred/Actual
    balance, Pred Cost Min/Avg/Max, Actual Cost and the Cost Δ.
 
-   Rows are the records that HAVE costing — the backend fills the cost columns
-   for the ~94 High-Value items only, so every row here is HV.
-     Actual Cost = actual closing balance × avg rental rate
+   Since 14 Dec 2026 the rate is the one rental rate per item from the price
+   list (item_prices, Cuplock items), applied in app.jsx:
+     Pred Cost   = predicted closing balance × rental rate
+     Actual Cost = actual closing balance × rental rate
      Cost Δ      = Actual Cost − Pred Cost Avg  (actual minus predicted, the
                    same convention as the Error column on Line Items)
    Future months have no actuals yet, so Actual Cost / Cost Δ show "—". */
@@ -13,10 +14,10 @@ function CostingPage({ allData }) {
   const [exactItem, setExactItem] = React.useState(null);
   const [period, setPeriod] = React.useState('All');
   const [actionFilter, setActionFilter] = React.useState('All');
-  const [closestFilter, setClosestFilter] = React.useState('All'); // All | Min | Avg | Max
-  // The backend only costs High-Value items, so HV-only IS the costing view —
-  // hence default on. Unticking reveals the remaining items (cost cells blank).
-  const [hvOnly, setHvOnly] = React.useState(true);
+  // Only items with a rental rate carry a cost, so those are the default view;
+  // unticking lists the rest with blank cost cells.
+  const [pricedOnly, setPricedOnly] = React.useState(true);
+  const [hvOnly, setHvOnly] = React.useState(false);
   const [sortCol, setSortCol] = React.useState('period');
   const [sortDir, setSortDir] = React.useState('desc');
   const [tablePage, setTablePage] = React.useState(0);
@@ -32,19 +33,8 @@ function CostingPage({ allData }) {
   const rows = React.useMemo(() => (allData || [])
     .map(d => {
       const actualCost = (d.actualClosingBal != null && d.avgCost != null) ? d.actualClosingBal * d.avgCost : null;
-      const costDiff = actualCost != null ? actualCost - d.predValueAvg : null;
-      // Which predicted cost did the actual land closest to?
-      // 0=min, 1=avg, 2=max; -1 when there's no actual yet.
-      let closest = -1;
-      if (actualCost != null) {
-        let bd = Infinity;
-        [d.predValueLow, d.predValueAvg, d.predValueHigh].forEach((v, k) => {
-          if (v == null) return;
-          const dd = Math.abs(actualCost - v);
-          if (dd < bd) { bd = dd; closest = k; }
-        });
-      }
-      return { ...d, actualCost, costDiff, closest };
+      const costDiff = actualCost != null && d.predValueAvg != null ? actualCost - d.predValueAvg : null;
+      return { ...d, actualCost, costDiff };
     }), [allData]);
 
   // Ascending like Line Items — PeriodSelector's ‹ › arrows step oldest→newest
@@ -53,32 +43,25 @@ function CostingPage({ allData }) {
   const options = React.useMemo(() => {
     const seen = new Set(); const out = [];
     rows.forEach(r => {
-      if (hvOnly && !r.isHV) return; // suggest only what's actually listed
+      if ((hvOnly && !r.isHV) || (pricedOnly && r.predValueAvg == null)) return; // suggest only what's actually listed
       const k = r.itemCode || r.description;
       if (!seen.has(k)) { seen.add(k); out.push({ label: r.description || r.itemCode, sub: r.itemCode, code: r.itemCode, isHV: r.isHV }); }
     });
     return out.sort((a, b) => (a.label || '').localeCompare(b.label || ''));
-  }, [rows, hvOnly]);
+  }, [rows, hvOnly, pricedOnly]);
 
   const filtered = React.useMemo(() => {
     let out = rows;
+    if (pricedOnly) out = out.filter(r => r.predValueAvg != null);
     if (hvOnly) out = out.filter(r => r.isHV);
     if (period !== 'All') out = out.filter(r => r.period === period);
     if (actionFilter !== 'All') out = out.filter(r => r.predictedAction === actionFilter);
-    if (closestFilter !== 'All') { const want = { Min: 0, Avg: 1, Max: 2 }[closestFilter]; out = out.filter(r => r.closest === want); }
     if (exactItem) out = out.filter(r => r.itemCode === exactItem);
     else if (search.trim()) { const s = search.trim().toLowerCase(); out = out.filter(r => (((r.description || '') + ' ' + (r.itemCode || '')).toLowerCase().includes(s))); }
     return out;
-  }, [rows, hvOnly, period, actionFilter, closestFilter, search, exactItem]);
+  }, [rows, hvOnly, pricedOnly, period, actionFilter, search, exactItem]);
 
-  // Where do the actuals land? Mirrors Line Items' ✓/✗ direction summary.
-  const closeStats = React.useMemo(() => {
-    const s = { min: 0, avg: 0, max: 0 };
-    filtered.forEach(r => { if (r.closest === 0) s.min++; else if (r.closest === 1) s.avg++; else if (r.closest === 2) s.max++; });
-    return s;
-  }, [filtered]);
-
-  React.useEffect(() => { setTablePage(0); }, [hvOnly, period, actionFilter, closestFilter, search, exactItem, sortCol, sortDir]);
+  React.useEffect(() => { setTablePage(0); }, [hvOnly, pricedOnly, period, actionFilter, search, exactItem, sortCol, sortDir]);
 
   const sorted = React.useMemo(() => {
     const arr = [...filtered];
@@ -106,14 +89,13 @@ function CostingPage({ allData }) {
 
   const cols = [
     { col: 'period',              label: 'Period',        width: '7%',  align: 'left',  sortable: true },
-    { col: 'description',         label: 'Item',          width: '23%', align: 'left',  sortable: true },
-    { col: 'predictedClosingBal', label: 'Pred. Bal',     width: '8%',  align: 'right', sortable: true },
-    { col: 'actualClosingBal',    label: 'Actual Bal',    width: '8%',  align: 'right', sortable: true },
-    { col: 'predValueLow',        label: 'Pred Cost Min', width: '10%', align: 'right', sortable: true, cur: true },
-    { col: 'predValueAvg',        label: 'Pred Cost Avg', width: '10%', align: 'right', sortable: true, cur: true },
-    { col: 'predValueHigh',       label: 'Pred Cost Max', width: '10%', align: 'right', sortable: true, cur: true },
-    { col: 'actualCost',          label: 'Actual Cost',   width: '10%', align: 'right', sortable: true, cur: true },
-    { col: 'costDiff',            label: 'Cost Δ',        width: '10%', align: 'right', sortable: true, cur: true },
+    { col: 'description',         label: 'Item',          width: '27%', align: 'left',  sortable: true },
+    { col: 'predictedClosingBal', label: 'Pred. Bal',     width: '10%', align: 'right', sortable: true },
+    { col: 'actualClosingBal',    label: 'Actual Bal',    width: '10%', align: 'right', sortable: true },
+    { col: 'price',               label: 'Rental Rate',   width: '9%',  align: 'right', sortable: true, cur: true },
+    { col: 'predValueAvg',        label: 'Pred Cost',     width: '11%', align: 'right', sortable: true, cur: true },
+    { col: 'actualCost',          label: 'Actual Cost',   width: '11%', align: 'right', sortable: true, cur: true },
+    { col: 'costDiff',            label: 'Cost Δ',        width: '11%', align: 'right', sortable: true, cur: true },
   ];
 
   const thStyle = (h) => ({
@@ -162,28 +144,17 @@ function CostingPage({ allData }) {
             }}>{a}</button>
           ))}
         </div>
-        {/* Closest-cost filter — Costing's version of Match/Mismatch: which
-            predicted cost the actual landed nearest (pairs with the highlight). */}
-        <div style={{ display: 'flex', background: 'var(--surface-2)', borderRadius: 8, padding: 2, gap: 2 }}
-          title="Rows where the actual cost landed closest to the min / avg / max predicted cost">
-          {['All', 'Min', 'Avg', 'Max'].map(c => (
-            <button key={c} onClick={() => setClosestFilter(c)} style={{
-              padding: '4px 11px', borderRadius: 6, border: 'none', cursor: 'pointer', fontSize: 11, fontWeight: 600, fontFamily: 'var(--font)',
-              background: closestFilter === c ? '#fff' : 'transparent',
-              color: closestFilter === c ? (c === 'All' ? 'var(--text)' : '#047857') : 'var(--text-2)',
-              boxShadow: closestFilter === c ? '0 1px 3px rgba(0,0,0,.12)' : 'none', whiteSpace: 'nowrap',
-            }}>{c === 'All' ? 'All' : '≈ ' + c}</button>
-          ))}
-        </div>
+        {/* With a rental rate — on by default, the rows that carry a cost */}
+        <label style={{ display: 'flex', alignItems: 'center', gap: 5, fontSize: 11, fontWeight: 600, cursor: 'pointer', color: pricedOnly ? 'var(--accent)' : 'var(--text-3)', padding: '5px 10px', border: '1px solid', borderColor: pricedOnly ? 'var(--accent)' : 'var(--border)', borderRadius: 6, background: pricedOnly ? 'rgba(79,70,229,.06)' : '#fff' }}>
+          <input type="checkbox" checked={pricedOnly} onChange={e => setPricedOnly(e.target.checked)} style={{ accentColor: 'var(--accent)', margin: 0 }} />
+          With rental rate
+        </label>
         {/* HV Only — same control as Line Items */}
         <label style={{ display: 'flex', alignItems: 'center', gap: 5, fontSize: 11, fontWeight: 600, cursor: 'pointer', color: hvOnly ? 'var(--accent)' : 'var(--text-3)', padding: '5px 10px', border: '1px solid', borderColor: hvOnly ? 'var(--accent)' : 'var(--border)', borderRadius: 6, background: hvOnly ? 'rgba(79,70,229,.06)' : '#fff' }}>
           <input type="checkbox" checked={hvOnly} onChange={e => setHvOnly(e.target.checked)} style={{ accentColor: 'var(--accent)', margin: 0 }} />
           HV Only
         </label>
         <div style={{ marginLeft: 'auto', display: 'flex', alignItems: 'center', gap: 12, fontSize: 11, color: 'var(--text-2)' }}>
-          {(closeStats.min + closeStats.avg + closeStats.max) > 0 && (
-            <span>closest: <b style={{ color: 'var(--text)' }}>{closeStats.min}</b> min · <b style={{ color: 'var(--text)' }}>{closeStats.avg}</b> avg · <b style={{ color: 'var(--text)' }}>{closeStats.max}</b> max</span>
-          )}
           <span>{sorted.length.toLocaleString('en-US')} of {rows.length.toLocaleString('en-US')} rows</span>
           {/* Same ⓘ pattern as the other pages — the explanation lives in a
               popover instead of a permanent line of text. */}
@@ -197,7 +168,7 @@ function CostingPage({ allData }) {
       </div>
       {infoOpen && (
         <div style={{ background: 'var(--accent-surface)', border: '1px solid var(--accent-border)', borderRadius: 9, padding: '10px 12px', marginTop: -4, fontSize: 11.5, color: 'var(--text-2)', lineHeight: 1.55 }}>
-          <b>Actual Cost</b> = actual balance × avg rate. <b>Cost Δ</b> = Actual Cost − Pred Cost Avg. The <span style={{ background: 'rgba(5,150,105,.13)', color: '#047857', fontWeight: 700, padding: '1px 6px', borderRadius: 5 }}>green highlight</span> marks the predicted cost the actual landed closest to — filter those with ≈ Min / ≈ Avg / ≈ Max. Costs exist for High-Value items only, so <b>HV Only</b> is on by default; untick it to list the remaining items (their cost cells stay blank). Future months have no actuals yet, so those columns show “—”.
+          <b>Rental Rate</b> comes from the price list (rental, Cuplock items). <b>Pred Cost</b> = predicted balance × rate, <b>Actual Cost</b> = actual balance × rate, <b>Cost Δ</b> = Actual Cost − Pred Cost. Only items with a rental rate carry a cost, so <b>With rental rate</b> is on by default; untick it to list the rest (their cost cells stay blank). Future months have no actuals yet, so those columns show “—”.
         </div>
       )}
 
@@ -219,9 +190,6 @@ function CostingPage({ allData }) {
             </thead>
             <tbody>
               {pageRows.map((row, i) => {
-                // Precomputed on the row (rows memo): which predicted cost the
-                // actual landed closest to — that cell gets the green highlight.
-                const closest = row.closest;
                 return (
                 <tr key={(row.itemCode || '') + row.period + i} style={{ borderBottom: '1px solid #F3F4F6' }}>
                   <td style={{ padding: '7px 10px', fontFamily: 'var(--mono)', fontSize: 11, color: 'var(--text-2)', whiteSpace: 'nowrap' }}>{fmtP(row.period)}</td>
@@ -234,12 +202,11 @@ function CostingPage({ allData }) {
                   </td>
                   <td style={{ padding: '7px 10px', textAlign: 'right', fontFamily: 'var(--mono)', fontSize: 11, fontWeight: 700 }}>{fmtBal(row.predictedClosingBal)}</td>
                   <td style={{ padding: '7px 10px', textAlign: 'right', fontFamily: 'var(--mono)', fontSize: 11, color: 'var(--text-2)' }}>{fmtBal(row.actualClosingBal)}</td>
-                  {[row.predValueLow, row.predValueAvg, row.predValueHigh, row.actualCost].map((v, k) => (
-                    <td key={'c' + k} style={{ padding: '7px 10px', textAlign: 'right', fontFamily: 'var(--mono)', fontSize: 11, fontWeight: k === 1 || k === 3 ? 700 : 600, color: v != null ? 'var(--text-2)' : 'var(--text-3)' }}
-                      title={v == null ? '' : fmtNum0(v) + ' ' + CURRENCY + (k === closest ? ' · closest to actual' : '')}>
-                      {v == null ? '—' : (k === closest
-                        ? <span style={{ background: 'rgba(5,150,105,.13)', color: '#047857', fontWeight: 700, padding: '2px 7px', borderRadius: 6, whiteSpace: 'nowrap' }}>{fmtNum0(v)}</span>
-                        : fmtNum0(v))}
+                  <td style={{ padding: '7px 10px', textAlign: 'right', fontFamily: 'var(--mono)', fontSize: 11, color: row.price != null ? 'var(--text-2)' : 'var(--text-3)' }}>{row.price == null ? '—' : row.price}</td>
+                  {[row.predValueAvg, row.actualCost].map((v, k) => (
+                    <td key={'c' + k} style={{ padding: '7px 10px', textAlign: 'right', fontFamily: 'var(--mono)', fontSize: 11, fontWeight: 700, color: v != null ? 'var(--text-2)' : 'var(--text-3)' }}
+                      title={v == null ? '' : fmtNum0(v) + ' ' + CURRENCY}>
+                      {v == null ? '—' : fmtNum0(v)}
                     </td>
                   ))}
                   <td style={{ padding: '7px 10px', textAlign: 'right', fontFamily: 'var(--mono)', fontSize: 11, fontWeight: 700, color: row.costDiff == null ? 'var(--text-3)' : row.costDiff < 0 ? '#DC2626' : '#059669' }}>

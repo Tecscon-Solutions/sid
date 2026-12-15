@@ -133,7 +133,7 @@ async function lrLoad(client) {
   return { status: rows.length ? 'ready' : 'empty', rows };
 }
 
-function LongRangePage({ allData, catOf, cat }) {
+function LongRangePage({ allData, catOf, cat, priceOf }) {
   const fmtNum = v => (v == null ? '—' : (Math.round(v) || 0).toLocaleString('en-US'));
   const [state, setState] = React.useState(() => lrCache.state || { status: 'loading', rows: [] }); // loading | ready | notlive | empty | error
   const [sample, setSample] = React.useState(false);
@@ -164,9 +164,16 @@ function LongRangePage({ allData, catOf, cat }) {
 
   // the header's category picker: keep only that category's items (catOf: ITEM_CODE -> { category })
   const rows = React.useMemo(() => {
-    const r = sample ? lrSampleRows(allData) : state.rows;
-    return catOf && cat ? r.filter(x => (catOf[String(x.item_code || '').toUpperCase()] || {}).category === cat) : r;
-  }, [sample, state.rows, allData, catOf, cat]);
+    let r = sample ? lrSampleRows(allData) : state.rows;
+    if (catOf && cat) r = r.filter(x => (catOf[String(x.item_code || '').toUpperCase()] || {}).category === cat);
+    // cost from the price list's rental rate (average balance x rate, the pipeline's own convention)
+    if (priceOf) r = r.map(x => {
+      const p = priceOf[String(x.item_code || '').toUpperCase()], rate = p ? p.price : null;
+      const v = rate != null && x.pred_closing_balance != null ? +x.pred_closing_balance * rate : null;
+      return { ...x, pred_cost_min: v, pred_cost_avg: v, pred_cost_max: v };
+    });
+    return r;
+  }, [sample, state.rows, allData, catOf, cat, priceOf]);
   const grainsPresent = React.useMemo(() => LR_GRAINS.filter(g => rows.some(r => r.grain === g.id)), [rows]);
   React.useEffect(() => {
     if (grainsPresent.length && !grainsPresent.some(g => g.id === grain)) setGrain(grainsPresent[0].id);
@@ -187,7 +194,7 @@ function LongRangePage({ allData, catOf, cat }) {
       const sum = (a, k) => a.reduce((s, r) => s + (r[k] == null ? 0 : +r[k]), 0);
       return {
         period: p, finished: ps.some(r => r._finished), from: ps[0] && ps[0].upload_year_month, items: ps.length, pred: sum(ps, 'pred_closing_balance'),
-        costAvg: sum(ps, 'pred_cost_avg'), costMin: sum(ps, 'pred_cost_min'), costMax: sum(ps, 'pred_cost_max'),
+        costAvg: sum(ps, 'pred_cost_avg'), costMin: sum(ps, 'pred_cost_min'), costMax: sum(ps, 'pred_cost_max'), costItems: ps.filter(r => r.pred_cost_avg != null).length,
         actualCount: withActual.length, predOfActual: sum(withActual, 'pred_closing_balance'), actual: sum(withActual, 'actual_closing_balance'),
       };
     });
@@ -196,7 +203,8 @@ function LongRangePage({ allData, catOf, cat }) {
 
   const list = React.useMemo(() => {
     let a = view.items;
-    if (hvOnly || measure === 'cost') a = a.filter(x => x.isHV);
+    if (hvOnly) a = a.filter(x => x.isHV);
+    if (measure === 'cost') a = a.filter(x => Object.values(x.by).some(r => r.pred_cost_avg != null));
     const s = q.trim().toLowerCase();
     if (s) a = a.filter(x => (x.desc + ' ' + x.code).toLowerCase().includes(s));
     const key = measure === 'cost' ? 'pred_cost_avg' : 'pred_closing_balance';
@@ -402,7 +410,7 @@ function LongRangePage({ allData, catOf, cat }) {
     const cost = measure === 'cost', key = cost ? 'pred_cost_avg' : 'pred_closing_balance';
     const head = ['Item Code', 'Item', 'High Value', ...view.periods.flatMap(p => {
       const n = lrPeriodLabel(p, grain).name;
-      return cost ? [`${n} predicted cost (${CURRENCY}, avg rate)`] : [`${n} predicted balance`, `${n} actual balance`];
+      return cost ? [`${n} predicted rental cost (${CURRENCY})`] : [`${n} predicted balance`, `${n} actual balance`];
     })];
     const body = list.map(x => [x.code, x.desc, x.isHV ? 'Yes' : 'No', ...view.periods.flatMap(p => {
       const r = x.by[p], v = r && r[key] != null ? Math.round(r[key]) : '';
@@ -448,7 +456,7 @@ function LongRangePage({ allData, catOf, cat }) {
                 {measure === 'cost' ? fmtNum(t.costAvg) : fmtNum(t.pred)}
               </div>
               <div style={{ fontSize: 10.5, color: 'var(--text-3)', marginTop: 1 }}>
-                {measure === 'cost' ? `HV cost in ${CURRENCY}, range ${fmtNum(t.costMin)} to ${fmtNum(t.costMax)}` : `predicted units across ${fmtNum(t.items)} items`}
+                {measure === 'cost' ? `rental cost in ${CURRENCY} across ${fmtNum(t.costItems)} items with a rate` : `predicted units across ${fmtNum(t.items)} items`}
               </div>
               {done && (
                 <div style={{ fontSize: 10.5, marginTop: 4, color: 'var(--text-2)' }}>
@@ -466,9 +474,9 @@ function LongRangePage({ allData, catOf, cat }) {
         <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
           <span style={{ fontSize: 10, fontWeight: 600, color: 'var(--text-3)', textTransform: 'uppercase', letterSpacing: '.06em' }}>Show</span>
           <button onClick={() => setMeasure('units')} style={pill(measure === 'units')}>Units</button>
-          <button onClick={() => setMeasure('cost')} style={pill(measure === 'cost')} title={`Predicted cost in ${CURRENCY} at the average rate, High-Value items only`}>Cost (HV, {CURRENCY})</button>
+          <button onClick={() => setMeasure('cost')} style={pill(measure === 'cost')} title={`Predicted average balance x rental rate from the price list, in ${CURRENCY}. Items with no rate are left out.`}>Rental cost ({CURRENCY})</button>
         </div>
-        <button onClick={() => setHvOnly(v => !v)} style={pill(hvOnly || measure === 'cost')} disabled={measure === 'cost'}>★ HV only</button>
+        <button onClick={() => setHvOnly(v => !v)} style={pill(hvOnly)}>★ HV only</button>
         <div style={{ marginLeft: 'auto', display: 'flex', gap: 10, alignItems: 'center' }}>
           <span style={{ fontSize: 11, color: 'var(--text-3)' }}>{list.length.toLocaleString('en-US')} item{list.length === 1 ? '' : 's'}</span>
           {!sample && <button onClick={refresh} title="Read the forecasts from the database again" style={pill(false)}>Refresh</button>}
